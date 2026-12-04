@@ -28,11 +28,12 @@ jobs:
         working-directory: mobile
         run: |
           flutter create --platforms=android --org uz.dehqondan .
+          sed -i '/<application/i\    <uses-permission android:name="android.permission.INTERNET" />' android/app/src/main/AndroidManifest.xml
           flutter pub get
 
       - name: Build APK
         working-directory: mobile
-        run: flutter build apk --release
+        run: flutter build apk --release --dart-define=API_URL=https://dehqondan-android-production.up.railway.app
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
