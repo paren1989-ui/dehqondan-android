@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
+const productionApi = 'https://dehqondan-android-production.up.railway.app';
+
 class MarketError implements Exception {
   final String message;
   final int status;
@@ -41,8 +43,10 @@ class Api {
       req.headers['Content-Type'] = 'application/json';
       req.bodyBytes = utf8.encode(jsonEncode(json));
     }
-    final response = await http.Response.fromStream(
-        await req.send().timeout(const Duration(seconds: 60)));
+    final response = await req
+        .send()
+        .then(http.Response.fromStream)
+        .timeout(const Duration(seconds: 60));
     if (response.statusCode >= 400) {
       final body = utf8.decode(response.bodyBytes, allowMalformed: true);
       String? detail;

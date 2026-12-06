@@ -1,0 +1,9 @@
+**
+!mobile_api/
+!mobile_api/*.py
+!mobile_api/Dockerfile
+!mobile_api/requirements.txt
+!requirements.txt
+!/*.py
+!migrations/
+!migrations/*.sql

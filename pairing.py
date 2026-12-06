@@ -39,3 +39,33 @@ async def issue(message: Message, state: FSMContext):
         user.id, digest(code), message.contact.phone_number, user.username)
     await state.clear()
     await message.answer(f"Ilovaga kirish kodi (5 daqiqa):\n<code>{code}</code>\nKodni faqat o‘z ilovangizga kiriting.", reply_markup=ReplyKeyboardRemove())
+
+
+class AppRegistration(StatesGroup):
+    contact = State()
+
+
+@router.message(Command("start"), F.text.regexp(r"^/start(?:@\w+)? v22_[A-Za-z0-9_-]{32}$"), F.chat.type == "private")
+async def app_start(message: Message, state: FSMContext):
+    import android_auth
+    sid = await android_auth.bind(message.text.split()[1][4:], message.from_user.id, message.from_user.username)
+    if not sid:
+        return await message.answer("Havola ishlatilgan yoki eskirgan. Ilovadagi joriy tasdiqlashni davom ettiring.")
+    await state.set_state(AppRegistration.contact)
+    await state.set_data({"sid":sid})
+    kb=ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="Telefonimni tasdiqlash",request_contact=True)]],resize_keyboard=True)
+    await message.answer("Android ilovasida kiritgan raqamingizni tasdiqlash uchun o‘z kontaktingizni yuboring.",reply_markup=kb)
+
+
+@router.message(AppRegistration.contact,F.contact,F.chat.type=="private")
+async def app_contact(message: Message,state:FSMContext):
+    import android_auth
+    if message.contact.user_id != message.from_user.id:
+        return await message.answer("O‘z telefon kontaktingizni yuboring.")
+    sid=(await state.get_data())["sid"]
+    issued=await android_auth.issue(sid,uid=message.from_user.id,contact=message.contact.phone_number)
+    if not issued:
+        return await message.answer("Raqam va so‘rovni tekshiring. Kodlar oralig‘i kamida 60 soniya.")
+    await android_auth.deliver(message.bot,issued)
+    await state.clear()
+    await message.answer("Kodni Android ilovasiga kiriting.",reply_markup=ReplyKeyboardRemove())

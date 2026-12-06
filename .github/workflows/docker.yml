@@ -1,0 +1,10 @@
+name: Docker image
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --file mobile_api/Dockerfile --tag dehqondan-service:test .

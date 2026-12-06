@@ -1,7 +1,7 @@
 name: dehqondan_xaridorgacha
 description: Dehqondan Xaridorgacha savdo ilovasi
 publish_to: none
-version: 2.1.0+3
+version: 2.2.0+4
 environment:
   sdk: '>=3.4.0 <4.0.0'
 dependencies:
@@ -10,8 +10,6 @@ dependencies:
   http: ^1.2.2
   file_picker: 8.1.7
   flutter_secure_storage: 9.2.4
-  open_filex: 4.7.0
-  path_provider: 2.1.5
 dev_dependencies:
   flutter_test:
     sdk: flutter

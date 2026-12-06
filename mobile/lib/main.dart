@@ -1,11 +1,11 @@
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import 'package:open_filex/open_filex.dart';
-import 'package:path_provider/path_provider.dart';
+import 'package:flutter/services.dart';
+import 'device_actions.dart';
 import 'api.dart';
+import 'account_form.dart';
 
 void main() => runApp(const Market());
 const green = Color(0xff14583f);
@@ -40,11 +40,11 @@ class MarketHome extends StatefulWidget {
 }
 
 class _MarketHomeState extends State<MarketHome> {
-  late final api =
-      widget.client ?? Api(const String.fromEnvironment('API_URL', defaultValue: 'https://dehqondan-android-production.up.railway.app'));
+  late final api = widget.client ?? Api(productionApi);
   final input = TextEditingController();
   Data view = {};
   List<dynamic> catalog = [];
+  String category = '';
   String title = 'Kabinet', error = '';
   bool busy = true, guest = false;
   int page = 0;
@@ -122,21 +122,10 @@ class _MarketHomeState extends State<MarketHome> {
         await perform('home');
       });
   Future<void> guestSearch() => run(() async {
-        catalog = await api.request(
-            'GET', '/products?q=${Uri.encodeQueryComponent(input.text)}');
+        catalog = await api.request('GET',
+            '/products?q=${Uri.encodeQueryComponent(input.text)}&category=${Uri.encodeQueryComponent(category)}');
         guest = true;
       });
-  Future<void> openTelegram() async {
-    try {
-      await const MethodChannel('uz.dehqondan/links')
-          .invokeMethod<void>('openTelegram');
-    } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Botni ochib bo‘lmadi. Manzilni nusxalab oching.')));
-    }
-  }
-
   Future<void> configure() async {
     final controller = TextEditingController(text: api.base);
     final endpoint = await showDialog<String>(
@@ -181,13 +170,23 @@ class _MarketHomeState extends State<MarketHome> {
       });
   Future<void> openPdf(String key) => run(() async {
         final bytes = await api.request('GET', '/media/$key');
-        final dir = await getTemporaryDirectory();
-        final file =
-            await File('${dir.path}/chek.pdf').writeAsBytes(bytes, flush: true);
-        final result = await OpenFilex.open(file.path, type: 'application/pdf');
-        if (result.type != ResultType.done)
-          throw MarketError('PDF ochish uchun PDF o‘quvchi kerak.');
+        try {
+          await openReceipt(bytes);
+        } on PlatformException catch (e) {
+          throw MarketError(e.message ?? 'PDF chekni ochib bo‘lmadi.');
+        }
       });
+  Future<void> visitBot(bool preferApp) async {
+    try {
+      await openTelegram(preferApp: preferApp);
+    } on PlatformException {
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text(
+                'Havolani ochib bo‘lmadi. Uni nusxalab brauzerga kiriting.')));
+    }
+  }
+
   Future<void> home() => run(() async {
         await perform('home');
         page = 0;
@@ -334,6 +333,27 @@ class _MarketHomeState extends State<MarketHome> {
       return [
         banner('Mahsulotlar', 'Dehqonlardan yangi takliflar'),
         field('Mahsulot qidirish', guestSearch),
+        DropdownButtonFormField<String>(
+            value: category,
+            decoration: const InputDecoration(labelText: 'Toifa'),
+            items: [
+              for (final item in [
+                '',
+                'Sabzavot',
+                'Meva',
+                'Don',
+                'Sut mahsulotlari',
+                'Go‘sht',
+                'Boshqa'
+              ])
+                DropdownMenuItem(
+                    value: item,
+                    child: Text(item.isEmpty ? 'Barcha toifalar' : item))
+            ],
+            onChanged: (v) {
+              category = v ?? '';
+              guestSearch();
+            }),
         if (catalog.isEmpty) const Text('Mahsulot topilmadi.'),
         for (final p in catalog)
           sheet(ListTile(
@@ -348,32 +368,67 @@ class _MarketHomeState extends State<MarketHome> {
       return [
         banner('Dehqondan\nXaridorgacha',
             'Mahsulotni bevosita dehqondan xarid qiling.'),
-        sheet(Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Text('1. Telegram botni oching. Yangi foydalanuvchi bo‘lsangiz, /start orqali ro‘yxatdan o‘ting.',
-                style: TextStyle(height: 1.5)),
-            const SizedBox(height: 8),
-            FilledButton.icon(onPressed: openTelegram,
-                icon: const Icon(Icons.send),
-                label: const Text('Telegram botga o‘tish')),
-            TextButton.icon(
-                onPressed: () async {
-                  await Clipboard.setData(const ClipboardData(
-                      text: 'https://t.me/DehqondanXaridorgacha_bot'));
-                  if (!mounted) return;
-                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                      content: Text('Bot manzili nusxalandi.')));
-                },
-                icon: const Icon(Icons.copy, size: 16),
-                label: const Text('@DehqondanXaridorgacha_bot',
-                    textAlign: TextAlign.center)),
-            const Text('2. Telefoningizni tasdiqlang va botga /mobile yuboring.\n3. Bir martalik kodni quyida kiriting.',
-                style: TextStyle(height: 1.5)),
-          ],
-        )),
-        field('Bir martalik kod', login),
-        FilledButton(onPressed: login, child: const Text('Kabinetga kirish')),
+        AccountForm(
+            key: ValueKey(api.base),
+            api: api,
+            onLogin: (token, remember) async {
+              api.token = token;
+              if (remember) {
+                await storage.write(key: 'session', value: token);
+              } else {
+                await storage.delete(key: 'session');
+              }
+              await home();
+            }),
+        ExpansionTile(
+            title: const Text('Avvalgi /mobile kodi bilan kirish'),
+            children: [
+              sheet(Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(children: [
+                      const Expanded(
+                          child: SelectableText('@$botName',
+                              style: TextStyle(
+                                  color: green, fontWeight: FontWeight.w700))),
+                      IconButton(
+                          tooltip: 'Bot manzilini nusxalash',
+                          icon: const Icon(Icons.copy_outlined),
+                          onPressed: () async {
+                            await Clipboard.setData(
+                                const ClipboardData(text: botUrl));
+                            if (mounted)
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                      content:
+                                          Text('Bot havolasi nusxalandi.')));
+                          })
+                    ]),
+                    Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton(
+                            onPressed: () => visitBot(false),
+                            child: const Text(botUrl,
+                                style: TextStyle(
+                                    decoration: TextDecoration.underline)))),
+                    const Text(
+                        '1. Yangi foydalanuvchi bo‘lsangiz, botga /start yuboring va ro‘yxatdan o‘ting.'),
+                    const SizedBox(height: 6),
+                    const Text(
+                        '2. /mobile yuboring va o‘z kontaktingizni tasdiqlang.'),
+                    const SizedBox(height: 6),
+                    const Text(
+                        '3. Bot bergan bir martalik kodni 5 daqiqa ichida quyidagi maydonga kiriting.'),
+                    const SizedBox(height: 12),
+                    FilledButton.tonalIcon(
+                        onPressed: () => visitBot(true),
+                        icon: const Icon(Icons.send_outlined),
+                        label: const Text('Telegram botga o‘tish')),
+                  ])),
+              field('Bir martalik kod', login),
+              FilledButton(
+                  onPressed: login, child: const Text('Kod bilan kirish')),
+            ]),
         OutlinedButton(
             onPressed: () {
               input.clear();

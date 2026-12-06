@@ -28,6 +28,43 @@ class EditP(StatesGroup): price = State(); qty = State(); name = State(); desc =
 async def cancel(m: Message, state: FSMContext):
     await state.clear(); await m.answer("Bekor qilindi.", reply_markup=menu(m.from_user.id))
 
+CATEGORIES = ("Sabzavot", "Meva", "Don", "Sut mahsulotlari", "Go‘sht", "Boshqa")
+
+
+def category_keys(prefix):
+    return IM(inline_keyboard=[[IB(text=label, callback_data=f"{prefix}:{i}")]
+                               for i,label in enumerate(CATEGORIES)])
+
+
+@r.callback_query(F.data.startswith("cat:"), BUYER)
+async def filter_category(c:CallbackQuery):
+    index=int(c.data.split(":")[1])
+    if index not in range(len(CATEGORIES)):
+        return await c.answer("Toifa topilmadi.")
+    rows=await db.pool.fetch(f"SELECT * FROM products WHERE status='approved' AND {SELLER_OK} AND quantity>0 AND category=$1 ORDER BY id DESC LIMIT 100",CATEGORIES[index])
+    await c.answer()
+    await send_products(c.message,rows)
+
+
+@r.callback_query(F.data.startswith("pickcat:"), SELLER)
+async def pick_category(c:CallbackQuery,u):
+    pid=int(c.data.split(":")[1])
+    allowed=await db.pool.fetchval("SELECT id FROM products WHERE id=$1 AND seller_id=$2",pid,c.from_user.id)
+    if not allowed or u["seller_status"]!="approved":
+        return await c.answer("Ruxsat yo‘q.")
+    await c.message.answer("Mahsulot toifasini tanlang.",reply_markup=category_keys(f"setcat:{pid}"))
+    await c.answer()
+
+
+@r.callback_query(F.data.startswith("setcat:"), SELLER)
+async def set_category(c:CallbackQuery,u):
+    _,pid,index=c.data.split(":")
+    if int(index) not in range(len(CATEGORIES)) or u["seller_status"]!="approved":
+        return await c.answer("Ruxsat yo‘q.")
+    changed=await db.pool.fetchval("UPDATE products SET category=$1 WHERE id=$2 AND seller_id=$3 AND status NOT IN ('removed','rejected') RETURNING id",CATEGORIES[int(index)],int(pid),c.from_user.id)
+    await c.answer("Toifa saqlandi." if changed else "Mahsulot topilmadi.")
+
+
 # ---------- catalog ----------
 def card(p):
     return (f"<b>{p['name']}</b>\n{p['description'] or ''}\n\n💵 {money(p['price'])} / {p['unit']}\n"
@@ -44,6 +81,7 @@ async def send_products(m: Message, rows):
 
 @r.message(F.text == B_PROD, BUYER)
 async def products(m: Message):
+    await m.answer("Toifa bo‘yicha saralash", reply_markup=category_keys("cat"))
     rows = await db.pool.fetch(f"SELECT * FROM products WHERE status='approved' AND {SELLER_OK} AND quantity>0 ORDER BY id DESC LIMIT 20")
     await send_products(m, rows)
 
@@ -238,8 +276,9 @@ async def a_photo(m: Message, state: FSMContext, bot: Bot):
     d = await state.get_data(); await state.clear()
     st = await db.pool.fetchval("SELECT seller_status FROM users WHERE id=$1", m.from_user.id)
     if st != "approved": return await m.answer(NOT_VERIFIED.get(st, NOT_VERIFIED["pending"]), reply_markup=menu(m.from_user.id))
-    await db.pool.execute("INSERT INTO products(seller_id,name,description,price,unit,quantity,photo_id,status) VALUES($1,$2,$3,$4,$5,$6,$7,'approved')",
+    pid = await db.pool.fetchval("INSERT INTO products(seller_id,name,description,price,unit,quantity,photo_id,status) VALUES($1,$2,$3,$4,$5,$6,$7,'approved') RETURNING id",
         m.from_user.id, d["name"], d["desc"], Decimal(d["price"]), d["unit"], Decimal(d["qty"]), m.photo[-1].file_id)
+    await m.answer("Mahsulot toifasini tanlashingiz mumkin.", reply_markup=category_keys(f"setcat:{pid}"))
     await m.answer("✅ Mahsulot e'lon qilindi.", reply_markup=menu(m.from_user.id))
 
 @r.message(AddP.photo)
@@ -252,7 +291,7 @@ async def mine(m: Message, u):
     for p in rows:
         kb = IM(inline_keyboard=[[IB(text="✏️ Nomi", callback_data=f"pe:{p['id']}:name"), IB(text="✏️ Tavsif", callback_data=f"pe:{p['id']}:desc")],
                                  [IB(text="✏️ Narx", callback_data=f"pe:{p['id']}:price"), IB(text="✏️ Miqdor", callback_data=f"pe:{p['id']}:qty")],
-                                 [IB(text="🗑 O'chirish", callback_data=f"pd:{p['id']}")]]) if p["status"] not in ("rejected", "removed") and u["seller_status"] != "blocked" else None
+                                 [IB(text="Toifa", callback_data=f"pickcat:{p['id']}"), IB(text="🗑 O'chirish", callback_data=f"pd:{p['id']}")]]) if p["status"] not in ("rejected", "removed") and u["seller_status"] != "blocked" else None
         t = card(p) + f"\nHolat: {PSTATUS[p['status']]}"
         if p["photo_id"]: await m.answer_photo(p["photo_id"], caption=t, reply_markup=kb)
         else: await m.answer(t, reply_markup=kb)

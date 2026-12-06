@@ -8,6 +8,9 @@ from aiogram import Bot
 from aiogram.client.default import DefaultBotProperties
 from aiogram.types import BufferedInputFile, Contact
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 import bot as market
@@ -26,8 +29,10 @@ ADMIN_LINKS = {"/admin": "Umumiy ko‘rsatkichlar", "/sellers": "Sotuvchilar", "
 
 @asynccontextmanager
 async def lifespan(app):
+    token = os.getenv("TELEGRAM_BOT_TOKEN")
+    if not token:
+        raise RuntimeError("API servisida TELEGRAM_BOT_TOKEN o‘rnatilishi kerak.")
     await db.init()
-    token = os.environ["TELEGRAM_BOT_TOKEN"]
     app.state.telegram = Bot(token, default=DefaultBotProperties(parse_mode="HTML"))
     app.state.mobile = Bot(token, session=MobileSession(), default=DefaultBotProperties(parse_mode="HTML"))
     app.state.dp = market.build_dispatcher(mobile=True)
@@ -41,6 +46,16 @@ async def lifespan(app):
 
 
 app = FastAPI(lifespan=lifespan)
+from mobile_api.auth_routes import router as auth_router
+app.include_router(auth_router)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError):
+    if request.url.path.startswith("/auth/"):
+        return JSONResponse({"detail":"Kiritilgan ma’lumotlar shakli yoki uzunligini tekshiring."}, status_code=422)
+    return await request_validation_exception_handler(request,exc)
+
 
 
 @app.get("/health")
@@ -49,13 +64,13 @@ async def health():
 
 
 @app.get("/products")
-async def products(q: str = ""):
+async def products(q: str = "", category: str = ""):
     if len(q) > 100:
         raise HTTPException(400, "Qidiruv matni juda uzun.")
-    rows = await db.pool.fetch("""SELECT p.id,p.name,p.description,p.price,p.unit,p.quantity
+    rows = await db.pool.fetch("""SELECT p.id,p.name,p.description,p.price,p.unit,p.quantity,p.category
         FROM products p JOIN users u ON u.id=p.seller_id WHERE p.status='approved'
         AND u.seller_status='approved' AND p.quantity>0 AND (p.name ILIKE $1 OR coalesce(p.description,'') ILIKE $1)
-        ORDER BY p.id DESC LIMIT 100""", "%" + q + "%")
+        AND ($2='' OR p.category=$2) ORDER BY p.id DESC LIMIT 100""", "%" + q + "%",category)
     return [dict(r) for r in rows]
 
 
@@ -200,3 +215,10 @@ async def media(key: str, user=Depends(account)):
     stream = await app.state.telegram.download_file(file.file_path)
     return Response(stream.read(), media_type="application/pdf" if kind == "document" else "image/jpeg",
                     headers={"Cache-Control": "private, no-store"})
+
+
+@app.get("/.well-known/assetlinks.json")
+def android_app_links():
+    return [{"relation":["delegate_permission/common.handle_all_urls"],
+             "target":{"namespace":"android_app","package_name":"uz.dehqondan.dehqondan_xaridorgacha",
+                       "sha256_cert_fingerprints":["DC:9C:78:F7:B4:88:08:12:BC:FC:DD:AF:DB:1C:2F:16:A5:FB:0E:D9:6A:9F:AF:33:BF:8A:FB:67:43:A9:CA:AE"]}}]

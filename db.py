@@ -1,3 +1,4 @@
+from pathlib import Path
 import os
 import asyncpg
 
@@ -123,7 +124,7 @@ CREATE TABLE IF NOT EXISTS mobile_sessions(
     hash TEXT PRIMARY KEY, uid BIGINT NOT NULL, phone TEXT NOT NULL, username TEXT, expires TIMESTAMPTZ NOT NULL);
 """
 
-MIGRATIONS = [(1, V1), (2, V2), (3, V3), (4, V4), (5, V5), (6, V6)]
+MIGRATIONS = [(1, V1), (2, V2), (3, V3), (4, V4), (5, V5), (6, V6), (7, (Path(__file__).parent / "migrations/007_android_accounts.sql").read_text())]
 
 
 async def migrate(con):
